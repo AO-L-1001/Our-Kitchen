@@ -1,14 +1,6 @@
 import SwiftUI
 import SwiftData
 
-/// App entry point. Wires up the SwiftData container with the full domain
-/// model schema. CloudKit private database sync (per ADR 0001) is the target
-/// configuration; for the initial scaffold we use a local-only container so
-/// the app runs without an Apple Developer team configured.
-///
-/// To enable CloudKit, replace the simple `.modelContainer(for:)` modifier
-/// with an explicit `ModelConfiguration` that sets `cloudKitDatabase`. See
-/// the commented block in `appModelContainer` below.
 @main
 struct YumplzApp: App {
     // Mirror the appearance key so YumplzApp can apply the color scheme
@@ -26,10 +18,19 @@ struct YumplzApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .preferredColorScheme(preferredColorScheme)
+            switch appModelContainer {
+            case .success(let container):
+                RootView()
+                    .modelContainer(container)
+                    .preferredColorScheme(preferredColorScheme)
+            case .failure:
+                ContentUnavailableView(
+                    "暂时无法打开本地食谱库",
+                    systemImage: "externaldrive.badge.exclamationmark",
+                    description: Text("请检查设备剩余空间并重新打开应用。为保护本地数据，请勿卸载应用。")
+                )
+            }
         }
-        .modelContainer(appModelContainer)
     }
 }
 
@@ -51,58 +52,13 @@ private var isRunningUnderXCTest: Bool {
 }
 
 @MainActor
-private let appModelContainer: ModelContainer = {
+private let appModelContainer: Result<ModelContainer, Error> = Result {
     let schema = Schema(appSchema)
-
-    // Unit tests inject into the yumplz process. Never touch the on-disk
-    // store in that mode — XCTest relaunches the host between classes and a
-    // locked/corrupt SQLite file surfaces as immediate EXC_BREAKPOINT traps.
-    if isRunningUnderXCTest {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        do {
-            return try ModelContainer(for: schema, configurations: [config])
-        } catch {
-            fatalError("Failed to init in-memory ModelContainer for tests: \(error)")
-        }
-    }
-
+    // Never replace an unreadable user database with an empty store.
     let config = ModelConfiguration(
         "yumplz",
         schema: schema,
-        isStoredInMemoryOnly: false
+        isStoredInMemoryOnly: isRunningUnderXCTest
     )
-
-    func deleteStoreFiles() {
-        let storeURL = config.url
-        let fm = FileManager.default
-        try? fm.removeItem(at: storeURL)
-        try? fm.removeItem(atPath: storeURL.path + "-wal")
-        try? fm.removeItem(atPath: storeURL.path + "-shm")
-    }
-
-    // ── CloudKit-enabled configuration (uncomment once provisioned) ──
-    // let config = ModelConfiguration(
-    //     "yumplz",
-    //     schema: schema,
-    //     cloudKitDatabase: .private("iCloud.com.abhishekbiju.yumplz")
-    // )
-
-    do {
-        return try ModelContainer(for: schema, configurations: [config])
-    } catch {
-        print("⚠️ Failed to init persistent ModelContainer: \(error)")
-        print("⚠️ Deleting local store and retrying once…")
-        deleteStoreFiles()
-        do {
-            return try ModelContainer(for: schema, configurations: [config])
-        } catch {
-            print("⚠️ Retry failed; falling back to in-memory store. User data will not persist across launches.")
-            let fallback = ModelConfiguration(isStoredInMemoryOnly: true)
-            do {
-                return try ModelContainer(for: schema, configurations: [fallback])
-            } catch {
-                fatalError("Failed to init in-memory ModelContainer: \(error)")
-            }
-        }
-    }
-}()
+    return try ModelContainer(for: schema, configurations: [config])
+}

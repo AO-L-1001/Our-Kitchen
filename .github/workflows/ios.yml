@@ -1,0 +1,26 @@
+name: iOS simulator tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["Yumplz*/**", "project.yml", "scripts/test-ios.sh", ".github/workflows/ios.yml"]
+  pull_request:
+    paths:
+      - 'Yumplz*/**'
+      - 'project.yml'
+      - 'scripts/test-ios.sh'
+      - '.github/workflows/ios.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project, build and run XCTest
+        run: scripts/test-ios.sh
